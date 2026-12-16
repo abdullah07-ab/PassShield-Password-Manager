@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS users (
     wrapped_vault_key_rk TEXT NOT NULL,
     rk_salt VARCHAR(64) NOT NULL,
     rk_wrap_iv VARCHAR(64) NOT NULL,
+    recovery_auth_hash VARCHAR(255) NULL DEFAULT NULL,
     failed_login_attempts INT UNSIGNED NOT NULL DEFAULT 0,
     locked_until DATETIME NULL DEFAULT NULL,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
