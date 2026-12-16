@@ -171,7 +171,11 @@ def register():
     if _decode_b64_exact(data.get("rk_wrap_iv"), expected_len=12) is None:
         return jsonify({"error": "Invalid recovery wrap IV."}), 400
 
+    if _decode_b64_exact(data.get("recovery_auth_key"), expected_len=32) is None:
+        return jsonify({"error": "Invalid recovery proof."}), 400
+
     auth_key_hash = _ph.hash(auth_key_b64)
+    recovery_auth_hash = _ph.hash(data["recovery_auth_key"])
     kdf_params_json = json.dumps(kdf_params)
 
     with db_cursor(commit=True) as cur:
@@ -185,9 +189,9 @@ def register():
                 email, role, status, auth_key_hash,
                 kdf_algorithm, kdf_salt, kdf_params,
                 wrapped_vault_key_mp, mp_wrap_iv,
-                wrapped_vault_key_rk, rk_salt, rk_wrap_iv
+                wrapped_vault_key_rk, rk_salt, rk_wrap_iv, recovery_auth_hash
             )
-            VALUES (%s, 'student', 'active', %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            VALUES (%s, 'student', 'active', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             """,
             (
                 email,
@@ -200,6 +204,7 @@ def register():
                 data["wrapped_vault_key_rk"],
                 data["rk_salt"],
                 data["rk_wrap_iv"],
+                recovery_auth_hash,
             ),
         )
         new_user_id = cur.lastrowid
@@ -520,13 +525,31 @@ def recovery_reset():
     if _decode_b64_exact(data.get("mp_wrap_iv"), expected_len=12) is None:
         return jsonify({"error": "Invalid MP wrap IV."}), 400
 
+    if _decode_b64_exact(data.get("recovery_auth_key"), expected_len=32) is None:
+        return jsonify({"error": "Invalid email or Recovery Key."}), 401
+
     ip_addr = get_client_ip()
     with db_cursor() as cur:
-        cur.execute("SELECT id, status FROM users WHERE email = %s", (email,))
+        cur.execute("SELECT id, status, recovery_auth_hash FROM users WHERE email = %s", (email,))
         user = cur.fetchone()
 
-    if not user:
-        return jsonify({"error": "Account not found."}), 404
+    # The caller must prove possession of the Recovery Key before anything changes
+    verified = False
+    if user and user["recovery_auth_hash"]:
+        try:
+            verified = _ph.verify(user["recovery_auth_hash"], data["recovery_auth_key"])
+        except (VerifyMismatchError, VerificationError, InvalidHashError):
+            verified = False
+
+    if not verified:
+        log_audit_event(
+            event_type="RECOVERY_FAILED",
+            actor_user_id=user["id"] if user else None,
+            target_email=email,
+            details="Recovery reset rejected: Recovery Key proof did not match.",
+            ip_address=ip_addr,
+        )
+        return jsonify({"error": "Invalid email or Recovery Key."}), 401
 
     if user["status"] != "active":
         log_audit_event(
