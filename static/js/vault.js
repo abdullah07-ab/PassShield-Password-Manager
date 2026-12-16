@@ -8,7 +8,7 @@
  * - Client-side category filter + real-time search explicitly EXCLUDES password field.
  */
 
-import { apiRequest } from "./api.js";
+import { apiRequest, refreshCsrfToken } from "./api.js";
 import {
   DecryptionError,
   decryptVaultItem,
@@ -702,6 +702,8 @@ function initVaultEvents() {
         method: "POST",
         body: { email, auth_key: authKeyB64 },
       });
+      // Login resets the server session, so fetch a new CSRF token
+      await refreshCsrfToken();
 
       const vaultKey = await unwrapVaultKeyWithMasterKey(
         loginResp.wrapped_vault_key_mp,

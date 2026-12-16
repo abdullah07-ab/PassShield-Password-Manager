@@ -28,6 +28,8 @@ const HKDF_INFO_MEK = textEncoder.encode("PassShield-MasterEncKey-v1");
 const HKDF_INFO_RK_WRAP = textEncoder.encode("PassShield-RecoveryWrapKey-v1");
 const HKDF_INFO_ITEM = textEncoder.encode("PassShield-VaultItem-v1");
 
+const HKDF_INFO_RK_AUTH = textEncoder.encode("PassShield-RecoveryAuth-v1");
+
 const AAD_WRAP_MP = textEncoder.encode("PassShield-VaultKeyWrap-MP-v1");
 const AAD_WRAP_RK = textEncoder.encode("PassShield-VaultKeyWrap-RK-v1");
 const AAD_ITEM_PAYLOAD = textEncoder.encode("PassShield-ItemPayload-v1");
@@ -333,6 +335,21 @@ export async function importVaultHkdfKey(vaultKeyRaw) {
 }
 
 /**
+ * Derive a proof of Recovery Key possession. The server stores only its hash.
+ */
+async function deriveRecoveryAuthKey(recoveryKeyBytes, rkSaltBytes) {
+  const hkdfKey = await crypto.subtle.importKey("raw", recoveryKeyBytes, "HKDF", false, [
+    "deriveBits",
+  ]);
+  const bits = await crypto.subtle.deriveBits(
+    { name: "HKDF", hash: "SHA-256", salt: rkSaltBytes, info: HKDF_INFO_RK_AUTH },
+    hkdfKey,
+    256
+  );
+  return bytesToBase64(new Uint8Array(bits));
+}
+
+/**
  * Prepare complete Zero-Knowledge registration payload + one-time Recovery Key.
  */
 export async function prepareRegistration(email, masterPassword) {
@@ -362,6 +379,8 @@ export async function prepareRegistration(email, masterPassword) {
       AAD_WRAP_RK
     );
 
+    const recoveryAuthKey = await deriveRecoveryAuthKey(recoveryKeyRaw, rkSalt);
+
     return {
       payload: {
         email: email.trim().toLowerCase(),
@@ -374,6 +393,7 @@ export async function prepareRegistration(email, masterPassword) {
         wrapped_vault_key_rk: wrappedVaultKeyRk,
         rk_salt: bytesToBase64(rkSalt),
         rk_wrap_iv: bytesToBase64(rkWrapIv),
+        recovery_auth_key: recoveryAuthKey,
       },
       recoveryKey: recoveryKeyFormatted,
     };
@@ -433,8 +453,11 @@ export async function recoverAndRewrapVault(
       AAD_WRAP_MP
     );
 
+    const recoveryAuthKey = await deriveRecoveryAuthKey(recoveryKeyRaw, rkSaltBytes);
+
     return {
       email: email.trim().toLowerCase(),
+      recovery_auth_key: recoveryAuthKey,
       auth_key: authKeyB64,
       kdf_algorithm: kdfAlgorithm,
       kdf_salt: kdfSaltB64,
