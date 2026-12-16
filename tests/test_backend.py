@@ -41,6 +41,9 @@ def _derive_client_auth_key_from_challenge(master_password: str, challenge: dict
     return base64.b64encode(auth_bytes).decode("ascii")
 
 
+RECOVERY_PROOF = base64.b64encode(b"r" * 32).decode("ascii")
+
+
 def _register_student(
     client,
     email: str,
@@ -66,6 +69,7 @@ def _register_student(
         "wrapped_vault_key_rk": b64_random(48),
         "rk_salt": b64_random(16),
         "rk_wrap_iv": b64_random(12),
+        "recovery_auth_key": RECOVERY_PROOF,
     }
     resp = client.post(
         "/api/auth/register",
@@ -408,6 +412,7 @@ def test_rbac_deactivation_and_recovery_preservation(app, client):
         json={
             "email": "carol@uni.edu",
             "auth_key": new_key,
+            "recovery_auth_key": RECOVERY_PROOF,
             "kdf_algorithm": "argon2id",
             "kdf_salt": b64_random(16),
             "kdf_params": {"memoryCost": 65536, "timeCost": 3, "parallelism": 1, "hashLength": 32},
@@ -486,3 +491,24 @@ def test_mysql_ssl_toggle_uses_certifi(monkeypatch):
     db_module.get_mysql_connection(ssl_cfg)
     assert captured_calls[-1]["ssl"] == {"ca": certifi.where()}
 
+
+
+def test_recovery_reset_requires_recovery_key_proof(client):
+    _, real_key = _register_student(client, "dave@uni.edu")
+    body = {
+        "auth_key": b64_random(32),
+        "kdf_algorithm": "argon2id",
+        "kdf_salt": b64_random(16),
+        "kdf_params": {"memoryCost": 65536, "timeCost": 3, "parallelism": 1, "hashLength": 32},
+        "wrapped_vault_key_mp": b64_random(48),
+        "mp_wrap_iv": b64_random(12),
+    }
+    for email in ("dave@uni.edu", "admin@passshield.local", "nobody@uni.edu"):
+        for extra in ({}, {"recovery_auth_key": b64_random(32)}):
+            resp = client.post(
+                "/api/auth/recovery/reset",
+                json={**body, **extra, "email": email},
+                headers={"X-CSRFToken": get_csrf_token(client)},
+            )
+            assert resp.status_code == 401
+    assert _login_user(client, "dave@uni.edu", real_key).status_code == 200
