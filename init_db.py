@@ -72,6 +72,13 @@ def build_zero_knowledge_user_record(email: str, master_password: str, role: str
         rk_wrap_iv, vault_key_bytes, b"PassShield-VaultKeyWrap-RK-v1"
     )
 
+    recovery_auth_key = HKDF(
+        algorithm=hashes.SHA256(),
+        length=32,
+        salt=rk_salt,
+        info=b"PassShield-RecoveryAuth-v1",
+    ).derive(recovery_key_bytes)
+
     auth_key_b64 = _b64(auth_key_bytes)
     auth_key_hash = PasswordHasher().hash(auth_key_b64)
 
@@ -88,6 +95,7 @@ def build_zero_knowledge_user_record(email: str, master_password: str, role: str
         "wrapped_vault_key_rk": _b64(wrapped_vault_key_rk),
         "rk_salt": _b64(rk_salt),
         "rk_wrap_iv": _b64(rk_wrap_iv),
+        "recovery_auth_hash": PasswordHasher().hash(_b64(recovery_auth_key)),
     }
 
 
@@ -157,9 +165,9 @@ def init_database() -> None:
                         email, role, status, auth_key_hash,
                         kdf_algorithm, kdf_salt, kdf_params,
                         wrapped_vault_key_mp, mp_wrap_iv,
-                        wrapped_vault_key_rk, rk_salt, rk_wrap_iv
+                        wrapped_vault_key_rk, rk_salt, rk_wrap_iv, recovery_auth_hash
                     )
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                     """,
                     (
                         admin_record["email"],
@@ -174,6 +182,7 @@ def init_database() -> None:
                         admin_record["wrapped_vault_key_rk"],
                         admin_record["rk_salt"],
                         admin_record["rk_wrap_iv"],
+                        admin_record["recovery_auth_hash"],
                     ),
                 )
                 admin_id = cur.lastrowid
